@@ -94,7 +94,7 @@ Depois de obter a versão atualizada do código, execute na raiz do projeto:
 
 O script de parada encerra somente o gerenciador publicado nesta pasta, não os WebAgents. Não republique sobre arquivos em uso. Após reiniciar, recarregue o painel com **F5**, pois o token da API muda a cada execução. Cadastros e agentes permanecem na pasta de dados do usuário; não é necessário reinstalá-los.
 
-Conclua ou cancele qualquer preparação de instalador antes de atualizar: preparações e acompanhamento de sessões ficam em memória. Antes de uma atualização, é recomendável exportar os cadastros e manter um backup completo da pasta de dados com o gerenciador fechado.
+Conclua ou cancele qualquer preparação de instalador antes de atualizar: preparações e identificadores de sessão ficam em memória; WebAgents elegíveis dos ambientes cadastrados são reconhecidos novamente após reiniciar. Antes de uma atualização, é recomendável exportar os cadastros e manter um backup completo da pasta de dados com o gerenciador fechado.
 
 ## Iniciar no login
 
@@ -145,20 +145,22 @@ Se for necessário desfazer uma instalação, feche todos os WebAgents e instala
 - Informe cliente, nome, tipo, **URL completa** (`http(s)://IP-ou-dominio:porta/webapp/`) e WebAgent.
 - Parâmetros de URL como `?E=ambiente&P=SIGAMDI` são preservados. Não inclua credenciais; usuário/senha na autoridade da URL são recusados. Não salve segredos em parâmetros ou observações.
 - Escolha um navegador no ambiente ou configure uma preferência geral. Há sugestões dos executáveis locais de Edge, Chrome, Firefox e Brave; a homologação depende da versão do WebApp, não deste aplicativo.
+- Marque **Abrir janela maximizada** no cadastro para enviar `maximize=true` ao WebApp na abertura. O WebApp solicita a expansão da janela destacada; o navegador pode limitar esse redimensionamento em abas comuns. Desmarcada, a opção preserva a URL e o tamanho escolhido pelo navegador. O cadastro, a exportação e a importação preservam essa preferência por ambiente.
 - Deixe o navegador vazio para usar o padrão do Windows, permitido a partir do WebAgent **1.0.24**. Versões anteriores exigem um navegador explícito.
 - Este gerenciador exige WebAgent **1.0.16 ou superior** e versão identificável no pacote para usar o fluxo de coexistência documentado.
 - Na primeira abertura, cada ambiente recebe **sua própria cópia** em `instances`. A chamada é `web-agent.exe launch URL --browser=CAMINHO`, usando argumentos separados, sem shell.
 - A **porta do WebApp** faz parte do cadastro. A **porta local do WebAgent** é escolhida automaticamente pelo próprio `launch`.
 - Produção tem identificação visual e confirmação antes de abrir. Favoritos, busca e edição estão disponíveis.
+- Use **Duplicar cadastro** (ícone ⧉ na lista) para abrir uma cópia preenchida. Revise o nome sugerido com “(cópia)” e salve para criar um novo ambiente, com ID e pasta de instância próprios. Cliente, tipo, URL, agente, parâmetros E/P/A, navegador, versão exigida, maximização, favorito e observações são preservados. Cancelar não cria cadastro.
 - A exclusão de cadastro **não apaga pastas nem encerra sessões**. Arquivos não utilizados ficam preservados; a versão inicial não possui coletor automático de lixo ou exclusão de agentes.
 
 Abra os ambientes pelo gerenciador. A TOTVS recomenda não misturar `launch` com acesso direto ao WebApp na mesma estação, para evitar conflito de portas. Perfis/cookies/senhas do navegador **não são isolados** por cliente.
 
 ### Sessões, atualizações e limites
 
-“Processo aberto” indica apenas que o processo iniciado ainda está vivo: não confirma login, handshake ou uso de periféricos. Alguns executáveis podem delegar a execução a subprocessos, limitando o rastreio pelo PID inicial. A conexão deve ser conferida no WebApp. Não há encerramento forçado pelo painel.
+“Processo aberto” indica apenas que o processo iniciado ainda está vivo: não confirma login, handshake ou uso de periféricos. Alguns executáveis podem delegar a execução a subprocessos, limitando o rastreio pelo PID inicial. A conexão deve ser conferida no WebApp. Na aba **Sessões**, use **Encerrar sessão** e confirme após salvar seu trabalho. A operação encerra somente o processo WebAgent selecionado, sem encerrar a árvore de processos ou outros agentes. Recursos locais serão interrompidos. A aba do navegador pode continuar aberta; finalize o logout no próprio Protheus. O histórico registra o encerramento confirmado.
 
-A TOTVS informa que o agente em `launch` pode levar 2–3 minutos para se encerrar após o fechamento do navegador. Sessões anteriores à inicialização do gerenciador não são recuperadas; agentes externos ainda são detectados para bloquear instalações.
+A TOTVS informa que o agente em `launch` pode levar 2–3 minutos para se encerrar após o fechamento do navegador. Ao atualizar a lista, o gerenciador reconhece WebAgents da mesma sessão do Windows que executam a partir de `instances/<ambiente>/<agente>/web-agent.exe`, com ambiente e agente ainda cadastrados e sem links simbólicos. Isso permite controlá-los após reiniciar o gerenciador. O processo é mantido por handle, evitando encerrar outro processo por reutilização de PID. Agentes da instalação padrão, caminhos externos, outras sessões Windows ou ambientes excluídos não são recuperados. Agentes externos continuam sendo detectados para bloquear instalações.
 
 O gerenciador **não desativa atualizações solicitadas pelo servidor**. Se o hash do executável de uma instância mudar, a próxima abertura será bloqueada. Prepare explicitamente a versão nova e altere o vínculo do ambiente; uma nova instância será criada. DLLs e arquivos adicionais são copiados, mas não têm integridade/compatibilidade verificadas individualmente. Teste o comportamento de atualização real de cada cliente.
 
@@ -171,9 +173,24 @@ O gerenciador **não desativa atualizações solicitadas pelo servidor**. Se o h
 | Versão **1, 0, 0, 1** | Um cadastro antigo pode ter usado o metadado genérico do executável. Na versão atual, use **Atualizar identificação** para ler o `package.json`, preservando os arquivos e vínculos. |
 | **Há WebAgents abertos** | A preparação exige agentes fechados. Feche-os manualmente pela bandeja; o gerenciador não encerra sessões por conta própria. |
 | **Assinatura TOTVS válida exigida** | O Windows não confirmou uma assinatura válida da organização reconhecida. Confira a origem do pacote, os certificados e o resultado apresentado. Não desative as verificações. |
+| **O Windows não conseguiu verificar a assinatura digital** | O processo verificador falhou antes de obter um resultado; isso não confirma que a assinatura do arquivo seja inválida. A inicialização do verificador usa os caminhos de módulos próprios do Windows PowerShell, evitando conflitos com o PowerShell 7 que iniciou o gerenciador. |
 | **O executável desta instância mudou** | O hash não corresponde ao capturado. Prepare a versão desejada e atualize o vínculo; **Atualizar identificação** não aceita um executável alterado. |
 | **Acesso recusado** depois de reiniciar | Recarregue a página com **F5** e use `http://127.0.0.1:17643` ou a porta local configurada. |
 | **Processo aberto**, mas sem conexão | Confira o WebApp, a VPN, os certificados, as permissões do navegador e a compatibilidade entre as versões. O status do processo não comprova uma conexão funcional. |
+
+## Parâmetros opcionais de abertura
+
+Ao criar ou editar um ambiente, use **Ambiente Protheus (E)**, **Programa inicial (P)** e **Adicionar argumento (A)**. Cada item A gera um parâmetro separado, na ordem exibida; use Remover para excluir um item. Números continuam sendo texto: `00123` mantém os zeros. Um item vazio envia `A=`.
+
+Campos E/P preenchidos substituem as respectivas chaves da URL. Uma lista A com itens substitui todos os A da URL. Campos E/P vazios e uma lista A sem itens preservam os parâmetros já presentes na URL, mantendo os cadastros antigos. Outros parâmetros, fragmentos e escapes são preservados; os novos valores são codificados para não confundir espaços, acentos, `&`, `+` ou `#` com separadores.
+
+As preferências ficam no cadastro e no backup JSON; a URL base salva não é alterada. Limites: E/P com até 120 caracteres, até 50 argumentos de 1.024 caracteres e URL final de até 4.096 caracteres. Não inclua senhas ou segredos nesses campos.
+
+## Alerta de versão por ambiente
+
+Ao editar um ambiente, informe opcionalmente a **Versão do WebAgent exigida pelo AppServer**, conforme `WEBAGENT / VERSION` no INI ou na configuração JSON do servidor. Se o agente selecionado tiver outra versão, o painel exibe um aviso no ambiente e pede confirmação antes de abrir. O formulário também avisa durante a seleção do agente.
+
+Essa exigência é informada por você e deve ser atualizada quando a configuração do servidor mudar. O gerenciador não consulta automaticamente o AppServer nem troca agentes por conta própria. Sem a versão exigida cadastrada, não há comparação. Versões diferentes podem resultar em falha de conexão ou atualização/downgrade automático; o alerta não comprova a causa de uma falha nem valida o handshake no navegador.
 
 ## Dados e segurança
 

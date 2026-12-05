@@ -51,6 +51,38 @@ public sealed class AgentTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(false, "http://cliente/?E=teste&A=um&A=dois")]
+    [InlineData(true, "http://cliente/?E=teste&A=um&A=dois&maximize=true")]
+    public async Task AberturaRespeitaPreferenciaDeMaximizacao(bool maximize, string expectedUrl)
+    {
+        var (store, service, source) = Setup();
+        using (store)
+        using (service)
+        {
+            var agent = await service.ImportFolder("Agente", source);
+            var entry = store.SaveEnvironment(new() { Client = "LOCAL", Name = "Teste", Url = "http://cliente/?E=teste&A=um&A=dois", AgentId = agent.Id, MaximizeWindow = maximize });
+            await service.Launch(entry.Id);
+            Assert.Equal(expectedUrl, Assert.Single(platform.Starts).ArgumentList[1]);
+            Assert.Equal(entry.Url, Assert.Single(store.Environments()).Url);
+        }
+    }
+
+    [Fact]
+    public async Task AberturaEncaminhaParametrosSemModificarCadastro()
+    {
+        var (store, service, source) = Setup();
+        using (store)
+        using (service)
+        {
+            var agent = await service.ImportFolder("Agente", source);
+            var entry = store.SaveEnvironment(new() { Client = "LOCAL", Name = "Teste", Url = "http://cliente/?outro=valor", AgentId = agent.Id, WebEnvironment = "teste", InitialProgram = "SIGAMDI", ProgramArguments = ["001", "", "ação"] });
+            await service.Launch(entry.Id);
+            Assert.Equal("http://cliente/?outro=valor&E=teste&P=SIGAMDI&A=001&A=&A=a%C3%A7%C3%A3o", Assert.Single(platform.Starts).ArgumentList[1]);
+            Assert.Equivalent(entry, Assert.Single(store.Environments()), strict: true);
+        }
+    }
+
     [Fact]
     public async Task PreparacaoRecusaInstalarComAgentesAbertos()
     {
@@ -63,6 +95,108 @@ public sealed class AgentTests : IDisposable
             platform.AnyAgent = true;
             await Assert.ThrowsAsync<ArgumentException>(() => service.Install(entry.Id, true));
             Assert.Empty(platform.Starts);
+        }
+    }
+
+    [Fact]
+    public async Task EncerramentoExigeConfirmacaoEAfetaSomenteSessaoSelecionada()
+    {
+        var (store, service, source) = Setup();
+        using (store)
+        using (service)
+        {
+            var agent = await service.ImportFolder("Agente", source);
+            var environment = store.SaveEnvironment(new() { Client = "LOCAL", Name = "Teste", Url = "http://cliente/", AgentId = agent.Id });
+            var first = await service.Launch(environment.Id);
+            var firstProcess = platform.LastProcess!;
+            var second = await service.Launch(environment.Id);
+            var secondProcess = platform.LastProcess!;
+            await Assert.ThrowsAsync<ArgumentException>(() => service.StopSession(first.Id, false));
+            await Assert.ThrowsAsync<ArgumentException>(() => service.StopSession("PID-externo", true));
+            Assert.Equal(0, firstProcess.Terminations);
+            Assert.False((await service.StopSession(first.Id, true)).Running);
+            Assert.Equal(1, firstProcess.Terminations);
+            Assert.True(firstProcess.Disposed);
+            Assert.False(secondProcess.HasExited);
+            Assert.Equal(0, secondProcess.Terminations);
+            Assert.True(service.Sessions().Single(session => session.Id == second.Id).Running);
+            Assert.False((await service.StopSession(first.Id, true)).Running);
+            Assert.Equal(1, firstProcess.Terminations);
+            Assert.Single(store.History(), entry => entry.Action == "Sessão encerrada");
+        }
+    }
+
+    [Fact]
+    public async Task EncerramentoNaoReportaSucessoEnquantoProcessoSegueAberto()
+    {
+        var (store, service, source) = Setup();
+        using (store)
+        using (service)
+        {
+            var agent = await service.ImportFolder("Agente", source);
+            var environment = store.SaveEnvironment(new() { Client = "LOCAL", Name = "Teste", Url = "http://cliente/", AgentId = agent.Id });
+            var session = await service.Launch(environment.Id);
+            platform.LastProcess!.RefuseTermination = true;
+            await Assert.ThrowsAsync<IOException>(() => service.StopSession(session.Id, true));
+            Assert.True(Assert.Single(service.Sessions()).Running);
+            Assert.DoesNotContain(store.History(), entry => entry.Action == "Sessão encerrada");
+        }
+    }
+
+    [Fact]
+    public async Task RecuperaInstanciaConhecidaSemDuplicarENaoAceitaCaminhosExternos()
+    {
+        var (store, service, source) = Setup();
+        using (store)
+        using (service)
+        {
+            var agent = await service.ImportFolder("Agente", source);
+            var environment = store.SaveEnvironment(new() { Client = "LOCAL", Name = "Teste", Url = "http://cliente/", AgentId = agent.Id });
+            var process = new FakeProcess(500);
+            var external = new FakeProcess(501);
+            var unknown = new FakeProcess(502);
+            var started = DateTimeOffset.Now.AddMinutes(-10);
+            platform.RecoveredProcesses.Add(new(Path.Combine(store.Root, "instances", environment.Id, agent.Id, "web-agent.exe"), started, process));
+            platform.RecoveredProcesses.Add(new(Path.Combine(source, "web-agent.exe"), started, external));
+            platform.RecoveredProcesses.Add(new(Path.Combine(store.Root, "instances", Guid.NewGuid().ToString("N"), agent.Id, "web-agent.exe"), started, unknown));
+            var session = Assert.Single(service.Sessions());
+            Assert.Equal(500, session.Pid);
+            Assert.Equal(environment.Id, session.EnvironmentId);
+            Assert.Equal(started.ToString("O"), session.StartedAt);
+            Assert.Equal(session.Id, Assert.Single(service.Sessions()).Id);
+            Assert.False(process.Disposed);
+            Assert.True(external.Disposed);
+            Assert.True(unknown.Disposed);
+            Assert.False((await service.StopSession(session.Id, true)).Running);
+            Assert.Equal(1, process.Terminations);
+            Assert.Equal(0, external.Terminations);
+            Assert.Equal(0, unknown.Terminations);
+        }
+    }
+
+    [Fact]
+    public async Task RecuperacaoDistingueNovoProcessoComPidReutilizado()
+    {
+        var (store, service, source) = Setup();
+        using (store)
+        using (service)
+        {
+            var agent = await service.ImportFolder("Agente", source);
+            var environment = store.SaveEnvironment(new() { Client = "LOCAL", Name = "Teste", Url = "http://cliente/", AgentId = agent.Id });
+            var executable = Path.Combine(store.Root, "instances", environment.Id, agent.Id, "web-agent.exe");
+            var oldProcess = new FakeProcess(500);
+            platform.RecoveredProcesses.Add(new(executable, DateTimeOffset.Now.AddMinutes(-10), oldProcess));
+            var oldSession = Assert.Single(service.Sessions());
+            oldProcess.HasExited = true;
+            var newProcess = new FakeProcess(500);
+            platform.RecoveredProcesses.Clear();
+            platform.RecoveredProcesses.Add(new(executable, DateTimeOffset.Now, newProcess));
+            var newSession = service.Sessions().Single(session => session.Running);
+            Assert.NotEqual(oldSession.Id, newSession.Id);
+            await service.StopSession(oldSession.Id, true);
+            Assert.Equal(0, newProcess.Terminations);
+            await service.StopSession(newSession.Id, true);
+            Assert.Equal(1, newProcess.Terminations);
         }
     }
 
@@ -101,7 +235,7 @@ public sealed class AgentTests : IDisposable
             Assert.Equal(agent.Directory, updated.Directory);
             Assert.Equal(agent.Sha256, updated.Sha256);
             Assert.Equal(updated, Assert.Single(store.Agents()));
-            Assert.Equal(environment, Assert.Single(store.Environments()));
+            Assert.Equivalent(environment, Assert.Single(store.Environments()), strict: true);
             Assert.Empty(platform.Starts);
         }
     }
@@ -267,6 +401,9 @@ public sealed class FakeProcess(int id) : IRunningProcess
     public int Result { get; set; }
     public int? ExitCode => HasExited ? Result : null;
     public bool Disposed { get; private set; }
+    public int Terminations { get; private set; }
+    public bool RefuseTermination { get; set; }
+    public void Terminate() { Terminations++; if (!RefuseTermination) HasExited = true; }
     public void Dispose() => Disposed = true;
 }
 
@@ -282,4 +419,6 @@ public sealed class FakePlatform : IPlatform
     public bool HasAnyAgent() => AnyAgent;
     public IRunningProcess Start(ProcessStartInfo info) { Starts.Add(info); return LastProcess = new FakeProcess(100 + Starts.Count); }
     public IReadOnlyList<BrowserEntry> Browsers() => [];
+    public List<ManagedAgentProcess> RecoveredProcesses { get; } = [];
+    public IReadOnlyList<ManagedAgentProcess> ManagedAgents(string instancesRoot) => RecoveredProcesses;
 }

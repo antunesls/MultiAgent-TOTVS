@@ -10,8 +10,13 @@ public record EnvironmentEntry
     public string Name { get; init; } = "";
     public string Kind { get; init; } = "Homologação";
     public string Url { get; init; } = "";
+    public string WebEnvironment { get; init; } = "";
+    public string InitialProgram { get; init; } = "";
+    public List<string> ProgramArguments { get; init; } = [];
     public string AgentId { get; init; } = "";
+    public string ExpectedAgentVersion { get; init; } = "";
     public string Browser { get; init; } = "";
+    public bool MaximizeWindow { get; init; }
     public string Notes { get; init; } = "";
     public bool Favorite { get; init; }
 }
@@ -66,10 +71,13 @@ public static class Rules
         Text(entry.Client, "Cliente", 120);
         Text(entry.Name, "Ambiente", 120);
         Text(entry.AgentId, "WebAgent", 80);
+        if (entry.ExpectedAgentVersion != "" && (entry.ExpectedAgentVersion.Length > 32 ||
+            !Regex.IsMatch(entry.ExpectedAgentVersion, @"\A[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?\z", RegexOptions.CultureInvariant)))
+            throw new ArgumentException("Versão exigida pelo AppServer: informe uma versão como 1.1.1 ou deixe vazio quando não souber.");
         if (entry.Notes.Length > 4000) throw new ArgumentException("Observações: limite de 4.000 caracteres.");
         if (!new[] { "Produção", "Homologação", "Desenvolvimento", "Outro" }.Contains(entry.Kind))
             throw new ArgumentException("Tipo de ambiente inválido.");
-        WebUrl(entry.Url);
+        LaunchUrl(entry);
         Browser(entry.Browser);
     }
 
@@ -89,14 +97,53 @@ public static class Rules
             throw new ArgumentException("Escolha Edge, Chrome, Firefox ou Brave. Compatibilidade depende da versão do WebApp.");
     }
 
-    public static ProcessStartInfo LaunchInfo(string executable, string url, string browser)
+    public static ProcessStartInfo LaunchInfo(string executable, string url, string browser, bool maximizeWindow = false)
     {
         WebUrl(url);
         Browser(browser);
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(executable)! };
         start.ArgumentList.Add("launch");
-        start.ArgumentList.Add(url);
+        start.ArgumentList.Add(maximizeWindow ? MaximizedUrl(url) : url);
         if (browser != "") start.ArgumentList.Add("--browser=" + browser);
         return start;
+    }
+
+    private static string MaximizedUrl(string url)
+        => WithQueryParameters(url, [new("maximize", "true")]);
+
+    public static string LaunchUrl(EnvironmentEntry entry)
+    {
+        WebUrl(entry.Url);
+        if (entry.WebEnvironment != "") Text(entry.WebEnvironment, "Ambiente Protheus (E)", 120);
+        if (entry.InitialProgram != "") Text(entry.InitialProgram, "Programa inicial (P)", 120);
+        if (entry.ProgramArguments is null || entry.ProgramArguments.Count > 50)
+            throw new ArgumentException("Argumentos (A): informe uma lista com até 50 valores de texto.");
+        if (entry.ProgramArguments.Any(value => value is null || value.Length > 1024 || value.Any(char.IsControl)))
+            throw new ArgumentException("Cada argumento (A) deve ter até 1.024 caracteres, sem caracteres de controle.");
+        var parameters = new List<KeyValuePair<string, string>>();
+        if (entry.WebEnvironment != "") parameters.Add(new("E", entry.WebEnvironment));
+        if (entry.InitialProgram != "") parameters.Add(new("P", entry.InitialProgram));
+        parameters.AddRange(entry.ProgramArguments.Select(value => new KeyValuePair<string, string>("A", value)));
+        if (entry.MaximizeWindow) parameters.Add(new("maximize", "true"));
+        var url = WithQueryParameters(entry.Url, parameters);
+        if (url.Length > 4096) throw new ArgumentException("A URL final, incluindo os parâmetros de abertura, excede o limite de 4.096 caracteres. Reduza os valores informados.");
+        return url;
+    }
+
+    private static string WithQueryParameters(string url, IReadOnlyList<KeyValuePair<string, string>> replacements)
+    {
+        if (replacements.Count == 0) return url;
+        // Preserva parâmetros repetidos (A), escapes e fragmentos da URL original.
+        var fragmentIndex = url.IndexOf('#');
+        var fragment = fragmentIndex >= 0 ? url[fragmentIndex..] : "";
+        var address = fragmentIndex >= 0 ? url[..fragmentIndex] : url;
+        var queryIndex = address.IndexOf('?');
+        var path = queryIndex >= 0 ? address[..queryIndex] : address;
+        var query = queryIndex >= 0 ? address[(queryIndex + 1)..] : "";
+        var keys = replacements.Select(pair => pair.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var parameters = query.Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Where(parameter => !keys.Contains(Uri.UnescapeDataString(parameter.Split('=', 2)[0])))
+            .Concat(replacements.Select(pair => pair.Key + "=" + Uri.EscapeDataString(pair.Value)));
+        return path + "?" + string.Join('&', parameters) + fragment;
     }
 }

@@ -59,6 +59,27 @@ function empty(title, text, button = '') {
   return `<div class="empty"><div class="empty-symbol" aria-hidden="true">◇</div><h2>${e(title)}</h2><p>${e(text)}</p>${button}</div>`;
 }
 
+function agentVersionWarning(entry) {
+  const expected = entry.expectedAgentVersion || '';
+  if (!expected) return '';
+  const agent = state.agents.find(item => item.id === entry.agentId);
+  const normalize = value => {
+    const parts = String(value || '').match(/[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?/)?.[0].split('.');
+    if (!parts) return null;
+    return [...parts, ...Array(4 - parts.length).fill('0')].map(part => part.replace(/^0+(?=[0-9])/, '')).join('.');
+  };
+  if (normalize(agent?.version) === normalize(expected)) return '';
+  return `Versões diferentes: este ambiente exige WebAgent ${expected}, mas o agente selecionado está na versão ${agent?.version || 'não identificada'}. Isso pode causar falha de conexão ou atualização/downgrade automático. Edite o ambiente e selecione a versão exigida pelo servidor.`;
+}
+
+function updateEnvironmentVersionWarning() {
+  const form = $('#environment-form');
+  const message = agentVersionWarning({ agentId: form.elements.agentId.value, expectedAgentVersion: form.elements.expectedAgentVersion.value.trim() });
+  const element = $('#environment-version-warning');
+  element.textContent = message;
+  element.hidden = !message;
+}
+
 function renderEnvironments() {
   const query = $('#search').value.trim().toLocaleLowerCase('pt-BR');
   const entries = state.environments.filter(item => (!$('#only-favorites').checked || item.favorite) && `${item.client} ${item.name} ${item.url}`.toLocaleLowerCase('pt-BR').includes(query));
@@ -73,7 +94,8 @@ function renderEnvironments() {
     return `<section class="client-group"><h2 class="client-heading">${e(client)} <small>${items.length} ${items.length === 1 ? 'ambiente' : 'ambientes'}</small></h2>${items.map(item => {
       const agent = state.agents.find(agent => agent.id === item.agentId);
       const running = state.sessions.some(session => session.environmentId === item.id && session.running);
-      return `<article class="environment-row"><div><h3 class="environment-name">${e(item.name)}</h3><span class="badge ${item.kind === 'Produção' ? 'production' : ''}">${e(item.kind)}</span> ${running ? '<span class="badge running">Processo aberto</span>' : ''}${item.notes ? `<p class="environment-notes">${e(item.notes)}</p>` : ''}</div><div class="environment-info"><strong>${e(agent?.name || 'Agente indisponível')} <span class="badge">${e(agent?.version)} ${e(agent?.architecture)}</span></strong><span class="mono" title="${e(item.url)}">${e(item.url)}</span></div><div class="row-actions"><button class="icon-button ${item.favorite ? 'favorite' : ''}" data-action="favorite" data-id="${e(item.id)}" aria-label="${item.favorite ? 'Remover dos' : 'Adicionar aos'} favoritos" title="Favorito">${item.favorite ? '★' : '☆'}</button><button class="icon-button" data-action="edit" data-id="${e(item.id)}" aria-label="Editar ${e(item.name)}" title="Editar">⋯</button><button class="primary" data-action="launch" data-id="${e(item.id)}">Abrir</button></div></article>`;
+      const versionWarning = agentVersionWarning(item);
+      return `<article class="environment-row"><div><h3 class="environment-name">${e(item.name)}</h3><span class="badge ${item.kind === 'Produção' ? 'production' : ''}">${e(item.kind)}</span> ${running ? '<span class="badge running">Processo aberto</span>' : ''}${item.notes ? `<p class="environment-notes">${e(item.notes)}</p>` : ''}</div><div class="environment-info"><strong>${e(agent?.name || 'Agente indisponível')} <span class="badge">${e(agent?.version)} ${e(agent?.architecture)}</span></strong>${item.expectedAgentVersion ? `<small>Exigida pelo AppServer: ${e(item.expectedAgentVersion)}</small>` : ''}${versionWarning ? `<p class="version-warning">${e(versionWarning)}</p>` : ''}<span class="mono" title="${e(item.url)}">${e(item.url)}</span></div><div class="row-actions"><button class="icon-button ${item.favorite ? 'favorite' : ''}" data-action="favorite" data-id="${e(item.id)}" aria-label="${item.favorite ? 'Remover dos' : 'Adicionar aos'} favoritos" title="Favorito">${item.favorite ? '★' : '☆'}</button><button class="icon-button" data-action="edit" data-id="${e(item.id)}" aria-label="Editar ${e(item.name)}" title="Editar">⋯</button><button class="icon-button" data-action="duplicate" data-id="${e(item.id)}" aria-label="Duplicar ${e(item.name)}" title="Duplicar cadastro">⧉</button><button class="primary" data-action="launch" data-id="${e(item.id)}">Abrir</button></div></article>`;
     }).join('')}</section>`;
   }).join('');
 }
@@ -86,11 +108,15 @@ function renderAgents() {
 
 const date = value => new Date(value).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 
+function renderSessions() {
+  $('#session-count').textContent = state.sessions.filter(session => session.running).length;
+  $('#session-list').innerHTML = state.sessions.length ? state.sessions.map(session => `<article class="session-card"><div><h3>${e(session.name)}</h3><p>Iniciado em ${e(date(session.startedAt))} · PID ${e(session.pid)}</p></div><div class="session-actions"><span class="badge ${session.running ? 'running' : ''}">${session.running ? 'Processo aberto' : 'Processo finalizado'}</span>${session.running ? `<button class="danger" data-action="stop-session" data-id="${e(session.id)}" aria-label="Encerrar sessão ${e(session.name)}">Encerrar sessão</button>` : ''}</div></article>`).join('') : empty('Nenhuma sessão iniciada', 'Abra um ambiente pelo painel. WebAgents das pastas dos ambientes cadastrados também são reconhecidos após reiniciar o gerenciador.');
+}
+
 function render() {
   renderEnvironments();
   renderAgents();
-  $('#session-count').textContent = state.sessions.filter(session => session.running).length;
-  $('#session-list').innerHTML = state.sessions.length ? state.sessions.map(session => `<article class="session-card"><div><h3>${e(session.name)}</h3><p>Iniciado em ${e(date(session.startedAt))} · PID ${e(session.pid)}</p></div><span class="badge ${session.running ? 'running' : ''}">${session.running ? 'Processo aberto' : 'Processo finalizado'}</span></article>`).join('') : empty('Nenhuma sessão iniciada', 'Os processos abertos pelo painel aparecerão aqui. Nenhum WebAgent externo será encerrado.');
+  renderSessions();
   $('#history-list').innerHTML = state.history.length ? state.history.map(item => `<div class="history-row"><time datetime="${e(item.time)}">${e(date(item.time))}</time><strong>${e(item.action)}</strong><p>${e(item.detail)}</p></div>`).join('') : empty('Histórico vazio', 'Cadastros, preparações e aberturas serão registrados aqui.');
   $('#browser-paths').innerHTML = state.browsers.map(browser => `<option value="${e(browser.path)}">${e(browser.name)}</option>`).join('');
   if (!settingsDirty && !$('#settings-form').contains(document.activeElement)) $('#settings-form').elements.browser.value = state.settings.browser || '';
@@ -115,6 +141,15 @@ async function refresh() {
   } finally { refreshing = false; }
 }
 
+function renderProgramArguments(values = []) {
+  $('#program-arguments').innerHTML = values.map((value, index) => `<div class="program-argument-row"><label>Argumento A ${index + 1}<input name="programArgument" maxlength="1024" value="${e(value)}" placeholder="Valor de texto"></label><button type="button" data-action="remove-program-argument" data-index="${index}" aria-label="Remover argumento A ${index + 1}">Remover</button></div>`).join('');
+  $('[data-action=add-program-argument]').disabled = values.length >= 50;
+}
+
+function launchDescription(entry) {
+  return [entry.url, entry.webEnvironment ? `Ambiente (E): ${entry.webEnvironment}` : '', entry.initialProgram ? `Programa (P): ${entry.initialProgram}` : '', ...(entry.programArguments || []).map((value, index) => `Argumento A ${index + 1}: ${value === '' ? '(vazio)' : value}`)].filter(Boolean).join('\n');
+}
+
 function editEnvironment(entry = null, agentId = '') {
   if (!state.agents.length) {
     notice('Prepare um WebAgent antes de cadastrar o primeiro ambiente.');
@@ -127,16 +162,19 @@ function editEnvironment(entry = null, agentId = '') {
   // O reset não limpa o valor atribuído a um input hidden na edição anterior.
   form.elements.id.value = entry?.id || '';
   $('#environment-error').textContent = '';
-  $('#environment-title').textContent = entry ? 'Editar ambiente' : 'Novo ambiente';
+  $('#environment-title').textContent = entry?.id ? 'Editar ambiente' : entry ? 'Duplicar ambiente' : 'Novo ambiente';
   $('#environment-agent').innerHTML = state.agents.map(agent => `<option value="${e(agent.id)}">${e(agent.name)} (${e(agent.version)} ${e(agent.architecture)})</option>`).join('');
-  for (const name of ['id', 'client', 'name', 'kind', 'url', 'agentId', 'browser', 'notes']) {
-    if (entry) form.elements[name].value = entry[name];
+  for (const name of ['id', 'client', 'name', 'kind', 'url', 'agentId', 'expectedAgentVersion', 'browser', 'notes', 'webEnvironment', 'initialProgram']) {
+    if (entry) form.elements[name].value = entry[name] ?? '';
   }
   if (agentId) form.elements.agentId.value = agentId;
+  updateEnvironmentVersionWarning();
   form.elements.favorite.checked = entry?.favorite || false;
+  form.elements.maximizeWindow.checked = entry?.maximizeWindow || false;
+  renderProgramArguments(entry?.programArguments || []);
   let deleteButton = $('#delete-environment');
   if (deleteButton) deleteButton.remove();
-  if (entry) {
+  if (entry?.id) {
     deleteButton = document.createElement('button');
     deleteButton.id = 'delete-environment';
     deleteButton.type = 'button';
@@ -183,8 +221,22 @@ document.addEventListener('click', event => {
   }
   const action = button.dataset.action;
   const id = button.dataset.id;
+  if (action === 'add-program-argument' || action === 'remove-program-argument') {
+    const values = $$('[name=programArgument]', $('#environment-form')).map(input => input.value);
+    if (action === 'add-program-argument' && values.length < 50) values.push('');
+    if (action === 'remove-program-argument') values.splice(Number(button.dataset.index), 1);
+    renderProgramArguments(values);
+    if (action === 'add-program-argument') $$('[name=programArgument]').at(-1)?.focus();
+  }
   if (action === 'prepare') { showView('agents'); openAgentDialog(); }
   if (action === 'edit') editEnvironment(state.environments.find(item => item.id === id));
+  if (action === 'duplicate') {
+    const original = state.environments.find(item => item.id === id);
+    if (original) {
+      const suffix = ' (cópia)';
+      editEnvironment({ ...original, id: '', name: original.name.slice(0, 120 - suffix.length) + suffix, programArguments: [...(original.programArguments || [])] });
+    }
+  }
   if (action === 'use-agent') editEnvironment(null, id);
   if (action === 'refresh-agent') work(button, async () => {
     const agent = await (await api('/agents/' + id + '/refresh', { method: 'POST', body: {} })).json();
@@ -196,9 +248,20 @@ document.addEventListener('click', event => {
     await api('/environments', { method: 'POST', body: { ...entry, favorite: !entry.favorite } });
     await refresh();
   });
+  if (action === 'stop-session') work(button, async () => {
+    const session = state.sessions.find(item => item.id === id);
+    if (!session?.running) return;
+    if (!await confirmAction('Encerrar sessão?', `${session.name}\nPID ${session.pid}\n\nSalve seu trabalho antes de continuar. O processo WebAgent desta sessão será encerrado e os recursos locais serão interrompidos.\n\nA aba do navegador pode permanecer aberta; faça o logout do Protheus no próprio WebApp. Os outros WebAgents não serão encerrados.`, 'Encerrar WebAgent')) return;
+    const stopped = await (await api('/sessions/' + id + '/stop', { method: 'POST', body: { consent: true } })).json();
+    if (stopped.running !== false) throw new Error('O encerramento ainda não foi confirmado. Atualize a lista de sessões.');
+    await refresh();
+    notice(`WebAgent da sessão ${session.name} encerrado. Finalize a aba e o logout no próprio WebApp.`);
+  });
   if (action === 'launch') work(button, async () => {
     const entry = state.environments.find(item => item.id === id);
-    if (entry.kind === 'Produção' && !await confirmAction('Abrir produção?', `Você vai abrir ${entry.client} / ${entry.name}.\n${entry.url}\n\nOs outros ambientes continuarão funcionando.`, 'Abrir produção')) return;
+    const versionWarning = agentVersionWarning(entry);
+    if (versionWarning && !await confirmAction('Versão do WebAgent diferente', `${entry.client} / ${entry.name}\n${launchDescription(entry)}\n\n${versionWarning}${entry.kind === 'Produção' ? '\n\nAtenção: este é um ambiente de produção.' : ''}`, entry.kind === 'Produção' ? 'Abrir produção mesmo assim' : 'Abrir mesmo assim')) return;
+    if (!versionWarning && entry.kind === 'Produção' && !await confirmAction('Abrir produção?', `Você vai abrir ${entry.client} / ${entry.name}.\n${launchDescription(entry)}\n\nOs outros ambientes continuarão funcionando.`, 'Abrir produção')) return;
     await api('/environments/' + id + '/launch', { method: 'POST', body: {} });
     notice(`Abertura solicitada: ${entry.client} / ${entry.name}. Confira a conexão na janela do WebApp.`);
     await refresh();
@@ -221,6 +284,8 @@ document.addEventListener('click', event => {
   });
 });
 
+$('#environment-form [name=agentId]').addEventListener('change', updateEnvironmentVersionWarning);
+$('#environment-form [name=expectedAgentVersion]').addEventListener('input', updateEnvironmentVersionWarning);
 $('#new-environment').addEventListener('click', () => editEnvironment());
 $('#new-agent').addEventListener('click', openAgentDialog);
 $('#search').addEventListener('input', renderEnvironments);
@@ -233,6 +298,12 @@ $('#environment-form').addEventListener('submit', event => {
   work($('[type=submit]', form), async () => {
     const entry = Object.fromEntries(new FormData(form));
     entry.favorite = form.elements.favorite.checked;
+    entry.maximizeWindow = form.elements.maximizeWindow.checked;
+    entry.webEnvironment = entry.webEnvironment.trim();
+    entry.initialProgram = entry.initialProgram.trim();
+    entry.programArguments = new FormData(form).getAll('programArgument');
+    delete entry.programArgument;
+    entry.expectedAgentVersion = entry.expectedAgentVersion.trim();
     await api('/environments', { method: 'POST', body: entry });
     $('#environment-dialog').close();
     notice('Ambiente salvo. Uma cópia exclusiva do agente será criada na primeira abertura.');

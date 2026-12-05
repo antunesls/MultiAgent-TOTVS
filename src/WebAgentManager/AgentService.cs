@@ -62,12 +62,66 @@ public sealed class AgentService(Store store, IPlatform platform) : IDisposable
 
     public List<SessionEntry> Sessions()
     {
+        RecoverSessions();
         lock (gate) return sessions.Select(session =>
         {
             var running = !session.Process.HasExited;
             if (!running) session.Process.Dispose();
             return session.Entry with { Running = running };
         }).ToList();
+    }
+
+    private void RecoverSessions()
+    {
+        var environments = store.Environments().ToDictionary(entry => entry.Id, StringComparer.OrdinalIgnoreCase);
+        if (environments.Count == 0) return;
+        var agentIds = store.Agents().Select(agent => agent.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var root = Path.Combine(store.Root, "instances");
+        foreach (var candidate in platform.ManagedAgents(root))
+        {
+            var retained = false;
+            try
+            {
+                var parts = Path.GetRelativePath(root, candidate.Executable).Split(Path.DirectorySeparatorChar);
+                if (parts.Length != 3 || !parts[2].Equals("web-agent.exe", StringComparison.OrdinalIgnoreCase) ||
+                    !Guid.TryParseExact(parts[0], "N", out _) || !Guid.TryParseExact(parts[1], "N", out _) ||
+                    !environments.TryGetValue(parts[0], out var environment) || !agentIds.Contains(parts[1]) || candidate.Process.HasExited) continue;
+                lock (gate)
+                {
+                    var existing = sessions.FirstOrDefault(item => item.Process.Id == candidate.Process.Id && !item.Process.HasExited);
+                    if (existing.Process is not null) { retained = ReferenceEquals(existing.Process, candidate.Process); continue; }
+                    var entry = new SessionEntry(Guid.NewGuid().ToString("N"), environment.Id, environment.Client + " / " + environment.Name,
+                        candidate.Process.Id, candidate.StartedAt.ToString("O"), true);
+                    sessions.Add((entry, candidate.Process));
+                    retained = true;
+                }
+            }
+            finally { if (!retained) candidate.Process.Dispose(); }
+        }
+    }
+
+    public async Task<SessionEntry> StopSession(string id, bool consent)
+    {
+        if (!consent) throw new ArgumentException("Confirme o encerramento da sessão após salvar seu trabalho no Protheus.");
+        await operation.WaitAsync();
+        try
+        {
+            (SessionEntry Entry, IRunningProcess Process) session;
+            lock (gate)
+            {
+                session = sessions.FirstOrDefault(item => item.Entry.Id == id);
+                if (session.Process is null) throw new ArgumentException("Sessão não encontrada. Atualize a lista; somente sessões identificadas pelo gerenciador podem ser encerradas.");
+            }
+            if (!session.Process.HasExited)
+            {
+                session.Process.Terminate();
+                if (!session.Process.HasExited) throw new IOException("O WebAgent ainda está em execução. Atualize a lista de sessões.");
+                store.Log("Sessão encerrada", $"{session.Entry.Name}. WebAgent PID {session.Process.Id} encerrado por solicitação do usuário. Logout e janela do WebApp devem ser tratados no navegador.");
+            }
+            session.Process.Dispose();
+            return session.Entry with { Running = false };
+        }
+        finally { operation.Release(); }
     }
     public List<PreparationEntry> Preparations()
     {
@@ -90,7 +144,7 @@ public sealed class AgentService(Store store, IPlatform platform) : IDisposable
     private async Task<AgentEntry> Capture(string name, string source)
     {
         Rules.Text(name, "Nome do WebAgent", 120);
-        if (platform.HasAnyAgent()) throw new ArgumentException("Feche os WebAgents pela bandeja antes de copiar a instalação. Nenhum processo será encerrado pelo gerenciador.");
+        if (platform.HasAnyAgent()) throw new ArgumentException("Feche os WebAgents pela bandeja antes de copiar a instalação. Nenhum processo será encerrado automaticamente.");
         var executable = Path.Combine(source, "web-agent.exe");
         if (!File.Exists(executable)) throw new ArgumentException("A pasta selecionada não contém web-agent.exe.");
         SafeFiles.NoLinks(executable);
@@ -238,7 +292,7 @@ public sealed class AgentService(Store store, IPlatform platform) : IDisposable
             var browser = environment.Browser == "" ? store.Settings().Browser : environment.Browser;
             Rules.LaunchSupported(inspection.Version, browser);
             if (browser != "" && !File.Exists(browser)) throw new ArgumentException("Navegador não encontrado. Corrija o caminho no cadastro ou nas configurações.");
-            var process = platform.Start(Rules.LaunchInfo(executable, environment.Url, browser));
+            var process = platform.Start(Rules.LaunchInfo(executable, Rules.LaunchUrl(environment), browser));
             var session = new SessionEntry(Guid.NewGuid().ToString("N"), environment.Id, environment.Client + " / " + environment.Name, process.Id, DateTimeOffset.Now.ToString("O"), true);
             lock (gate)
             {

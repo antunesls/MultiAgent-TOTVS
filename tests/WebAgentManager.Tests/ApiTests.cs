@@ -57,6 +57,30 @@ public sealed class ApiTests : IAsyncLifetime
     public async Task ApiRecusaTokenAusente() => Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/state")).StatusCode);
 
     [Fact]
+    public async Task EncerramentoRecusaTokenAusente() => Assert.Equal(HttpStatusCode.Forbidden,
+        (await client.PostAsJsonAsync("/api/sessions/qualquer/stop", new { consent = true })).StatusCode);
+
+    [Fact]
+    public async Task ApiEncerraSomenteSessaoRegistradaComConsentimento()
+    {
+        await Authorize();
+        var service = factory.Services.GetRequiredService<AgentService>();
+        var source = Path.Combine(root, "source");
+        Directory.CreateDirectory(source);
+        File.WriteAllText(Path.Combine(source, "web-agent.exe"), "teste");
+        var agent = await service.ImportFolder("Agente", source);
+        var environment = storeInstance.SaveEnvironment(new() { Client = "LOCAL", Name = "Teste", Url = "http://cliente/", AgentId = agent.Id });
+        var session = await service.Launch(environment.Id);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/sessions/ausente/stop", new { consent = true })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync($"/api/sessions/{session.Id}/stop", new { consent = false })).StatusCode);
+        Assert.True(Assert.Single(service.Sessions()).Running);
+        var response = await client.PostAsJsonAsync($"/api/sessions/{session.Id}/stop", new { consent = true });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.False((await response.Content.ReadFromJsonAsync<SessionEntry>())!.Running);
+        Assert.False(Assert.Single(service.Sessions()).Running);
+    }
+
+    [Fact]
     public async Task BootstrapRecusaHostExterno()
     {
         client.DefaultRequestHeaders.Host = "attacker.example:17643";

@@ -75,6 +75,7 @@ app.MapGet("/api/state", (Store store, AgentService agents, IPlatform platform) 
 app.MapPost("/api/environments", (EnvironmentEntry entry, Store store) => store.SaveEnvironment(entry));
 app.MapDelete("/api/environments/{id}", (string id, Store store) => { store.DeleteEnvironment(id); return Results.Ok(new { message = "Cadastro excluído. Arquivos preservados." }); });
 app.MapPost("/api/environments/{id}/launch", async (string id, AgentService agents) => await agents.Launch(id));
+app.MapPost("/api/sessions/{id}/stop", async (string id, ConsentRequest request, AgentService agents) => await agents.StopSession(id, request.Consent));
 app.MapPut("/api/settings", (ManagerSettings settings, Store store) => { store.SaveSettings(settings); return Results.Ok(settings); });
 app.MapGet("/api/export", (Store store) => Results.File(JsonSerializer.SerializeToUtf8Bytes(store.Export(), new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }), "application/json", $"ambientes-{DateTime.Now:yyyyMMdd-HHmmss}.json"));
 app.MapPost("/api/import", (Catalog catalog, Store store) => { store.Import(catalog); return Results.Ok(new { message = "Cadastros mesclados. Arquivos de agentes não foram alterados." }); });

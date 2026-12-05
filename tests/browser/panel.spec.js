@@ -131,7 +131,7 @@ for (const origin of ['Novo ambiente', 'Criar ambiente']) {
     await page.getByRole('button', { name: 'Salvar ambiente' }).click();
     await expect(page.locator('.environment-row')).toHaveCount(2);
     expect(submissions[1].id).toBe('');
-    expect(fixture.environments[0]).toEqual({ ...original, notes: 'Editado' });
+    expect(fixture.environments[0]).toEqual({ ...original, expectedAgentVersion: '', maximizeWindow: false, webEnvironment: '', initialProgram: '', programArguments: [], notes: 'Editado' });
     await page.reload();
     await expect(page.locator('.environment-row')).toHaveCount(2);
     await expect(page.getByRole('heading', { name: 'TOTVS12', exact: true })).toBeVisible();
@@ -148,4 +148,266 @@ test('atualização automática preserva preferência não salva após perder fo
   await page.getByRole('heading', { name: 'Configurações', exact: true }).click();
   await page.waitForResponse(response => response.url().endsWith('/api/state') && response.status() === 200, { timeout: 12000 });
   await expect(input).toHaveValue('C:\\PreferenciaNaoSalva\\chrome.exe');
+});
+
+for (const kind of ['Desenvolvimento', 'Produção']) {
+  test(`avisa divergência de versão antes de abrir ${kind}`, async ({ page }) => {
+    const entry = { id: 'version-test', client: 'LOCAL', name: 'TOTVS12', kind, url: 'http://localhost:4321/', agentId: 'new-agent', expectedAgentVersion: '1.1.1', browser: '', notes: '', favorite: false };
+    const fixture = { environments: [entry], agents: [{ id: 'new-agent', name: 'Novo', version: '1.1.2', architecture: 'x64' }, { id: 'matching-agent', name: 'Compatível', version: 'v1.1.1 - x64', architecture: 'x64' }], sessions: [], preparations: [], history: [], settings: {}, browsers: [], diagnostics: {} };
+    let launches = 0;
+    await page.route('**/api/state', route => route.fulfill({ json: fixture }));
+    await page.route('**/api/environments/version-test/launch', route => { launches++; return route.fulfill({ json: {} }); });
+    await page.route('**/api/environments', async route => {
+      Object.assign(entry, route.request().postDataJSON());
+      await route.fulfill({ json: entry });
+    });
+    await page.goto('/');
+    await expect(page.locator('.environment-row .version-warning')).toContainText('exige WebAgent 1.1.1');
+    await expect(page.locator('.environment-row .version-warning')).toContainText('versão 1.1.2');
+    await page.getByRole('button', { name: 'Abrir', exact: true }).click();
+    await expect(page.locator('#confirm-title')).toHaveText('Versão do WebAgent diferente');
+    expect(launches).toBe(0);
+    if (kind === 'Produção') {
+      await expect(page.locator('#confirm-accept')).toHaveText('Abrir produção mesmo assim');
+      await expect(page.locator('#confirm-message')).toContainText('ambiente de produção');
+    }
+    await page.screenshot({ path: `test-results/alerta-versao-${kind}.png`, fullPage: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: `test-results/alerta-versao-mobile-${kind}.png`, fullPage: true });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.locator('#confirm-dialog').getByRole('button', { name: 'Cancelar' }).click();
+    expect(launches).toBe(0);
+    await page.getByRole('button', { name: 'Abrir', exact: true }).click();
+    await page.locator('#confirm-accept').click();
+    await expect.poll(() => launches).toBe(1);
+    await page.getByRole('button', { name: 'Editar TOTVS12', exact: true }).click();
+    await expect(page.locator('#environment-form [name=expectedAgentVersion]')).toHaveValue('1.1.1');
+    await expect(page.locator('#environment-version-warning')).toBeVisible();
+    await page.locator('#environment-agent').selectOption('matching-agent');
+    await expect(page.locator('#environment-version-warning')).toBeHidden();
+    // A quarta parte zero representa a mesma versão do agente.
+    await page.locator('#environment-form [name=expectedAgentVersion]').fill('1.1.1.0');
+    await expect(page.locator('#environment-version-warning')).toBeHidden();
+    await page.getByRole('button', { name: 'Salvar ambiente' }).click();
+    await expect(page.locator('#environment-dialog')).toBeHidden();
+    await expect(page.locator('.environment-row .version-warning')).toHaveCount(0);
+    await page.reload();
+    await expect(page.locator('.environment-row')).toContainText('Exigida pelo AppServer: 1.1.1.0');
+    await page.getByRole('button', { name: 'Abrir', exact: true }).click();
+    if (kind === 'Produção') {
+      await expect(page.locator('#confirm-title')).toHaveText('Abrir produção?');
+      await page.locator('#confirm-accept').click();
+    }
+    await expect.poll(() => launches).toBe(2);
+    // Um cadastro novo não herda a exigência do ambiente editado.
+    await page.getByRole('button', { name: 'Novo ambiente' }).click();
+    await expect(page.locator('#environment-form [name=expectedAgentVersion]')).toHaveValue('');
+    await expect(page.locator('#environment-version-warning')).toBeHidden();
+  });
+}
+
+ test('preferência de janela maximizada é salva, editada e limpa em novo cadastro', async ({ page }) => {
+  const original = { id: 'maximize-test', client: 'LOCAL', name: 'TOTVS12', kind: 'Desenvolvimento', url: 'http://localhost:4321/?E=teste&A=um&A=dois', agentId: 'agent-test', browser: '', notes: '', favorite: false };
+  const fixture = { environments: [original], agents: [{ id: 'agent-test', name: 'Agente', version: '1.1.1', architecture: 'x64' }], sessions: [], preparations: [], history: [], settings: {}, browsers: [], diagnostics: {} };
+  await page.route('**/api/state', route => route.fulfill({ json: fixture }));
+  await page.route('**/api/environments', async route => {
+    const entry = route.request().postDataJSON();
+    expect(typeof entry.maximizeWindow).toBe('boolean');
+    Object.assign(original, entry);
+    await route.fulfill({ json: original });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Editar TOTVS12', exact: true }).click();
+  const maximize = page.getByRole('checkbox', { name: 'Abrir janela maximizada' });
+  // Cadastros antigos, sem o campo, mantêm o comportamento anterior.
+  await expect(maximize).not.toBeChecked();
+  await maximize.check();
+  await page.getByRole('button', { name: 'Salvar ambiente' }).click();
+  await expect(page.locator('#environment-dialog')).toBeHidden();
+  expect(original.maximizeWindow).toBe(true);
+  expect(original.url).toBe('http://localhost:4321/?E=teste&A=um&A=dois');
+  await page.reload();
+  await page.getByRole('button', { name: 'Editar TOTVS12', exact: true }).click();
+  await expect(maximize).toBeChecked();
+  await maximize.uncheck();
+  await page.getByRole('button', { name: 'Salvar ambiente' }).click();
+  await expect(page.locator('#environment-dialog')).toBeHidden();
+  expect(original.maximizeWindow).toBe(false);
+  await page.getByRole('button', { name: 'Editar TOTVS12', exact: true }).click();
+  await maximize.check();
+  await page.locator('#environment-dialog [aria-label=Fechar]').click();
+  await page.getByRole('button', { name: 'Novo ambiente' }).click();
+  await expect(maximize).not.toBeChecked();
+});
+
+ test('campos E, P e vários A preservam texto, ordem, vazios e edição', async ({ page }) => {
+  const entry = { id: 'parameters-test', client: 'LOCAL', name: 'TOTVS12', kind: 'Produção', url: 'http://localhost:4321/?x=valor', agentId: 'agent-test', browser: '', notes: '', favorite: false };
+  const fixture = { environments: [entry], agents: [{ id: 'agent-test', name: 'Agente', version: '1.1.1', architecture: 'x64' }], sessions: [], preparations: [], history: [], settings: {}, browsers: [], diagnostics: {} };
+  let launches = 0;
+  await page.route('**/api/state', route => route.fulfill({ json: fixture }));
+  await page.route('**/api/environments/parameters-test/launch', route => { launches++; return route.fulfill({ json: {} }); });
+  await page.route('**/api/environments', async route => {
+    const posted = route.request().postDataJSON();
+    expect(posted.programArguments.every(value => typeof value === 'string')).toBe(true);
+    expect(posted).not.toHaveProperty('programArgument');
+    Object.assign(entry, posted);
+    await route.fulfill({ json: entry });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Editar TOTVS12', exact: true }).click();
+  await expect(page.locator('[name=webEnvironment]')).toHaveValue('');
+  await expect(page.locator('[name=initialProgram]')).toHaveValue('');
+  await expect(page.locator('[name=programArgument]')).toHaveCount(0);
+  await page.locator('[name=webEnvironment]').fill('produção');
+  await page.locator('[name=initialProgram]').fill('SIGAMDI');
+  const add = page.getByRole('button', { name: 'Adicionar argumento (A)' });
+  await add.click();
+  await page.getByRole('textbox', { name: 'Argumento A 1', exact: true }).fill('00123');
+  await add.click();
+  await page.getByRole('textbox', { name: 'Argumento A 2', exact: true }).fill('remover');
+  await add.click();
+  await page.getByRole('textbox', { name: 'Argumento A 3', exact: true }).fill('ação & + #');
+  await add.click(); // Um argumento vazio é intencional e precisa permanecer.
+  await page.getByRole('button', { name: 'Remover argumento A 2', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Argumento A 2', exact: true })).toHaveValue('ação & + #');
+  await expect(page.getByRole('textbox', { name: 'Argumento A 3', exact: true })).toHaveValue('');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.launch-parameters').scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: 'test-results/parametros-abertura-mobile.png', fullPage: true });
+  await page.getByRole('button', { name: 'Salvar ambiente' }).click();
+  await expect(page.locator('#environment-dialog')).toBeHidden();
+  expect(entry.webEnvironment).toBe('produção');
+  expect(entry.initialProgram).toBe('SIGAMDI');
+  expect(entry.programArguments).toEqual(['00123', 'ação & + #', '']);
+  expect(entry.url).toBe('http://localhost:4321/?x=valor');
+  await page.reload();
+  await page.getByRole('button', { name: 'Abrir', exact: true }).click();
+  await expect(page.locator('#confirm-message')).toContainText('Ambiente (E): produção');
+  await expect(page.locator('#confirm-message')).toContainText('Programa (P): SIGAMDI');
+  await expect(page.locator('#confirm-message')).toContainText('Argumento A 1: 00123');
+  await expect(page.locator('#confirm-message')).toContainText('Argumento A 3: (vazio)');
+  expect(launches).toBe(0);
+  await page.locator('#confirm-dialog').getByRole('button', { name: 'Cancelar' }).click();
+  await page.getByRole('button', { name: 'Editar TOTVS12', exact: true }).click();
+  await expect(page.locator('[name=webEnvironment]')).toHaveValue('produção');
+  await expect(page.locator('[name=initialProgram]')).toHaveValue('SIGAMDI');
+  await expect(page.locator('[name=programArgument]')).toHaveCount(3);
+  await expect(page.getByRole('textbox', { name: 'Argumento A 1', exact: true })).toHaveValue('00123');
+  await page.locator('#environment-dialog [aria-label=Fechar]').click();
+  await page.getByRole('button', { name: 'Novo ambiente' }).click();
+  await expect(page.locator('[name=webEnvironment]')).toHaveValue('');
+  await expect(page.locator('[name=initialProgram]')).toHaveValue('');
+  await expect(page.locator('[name=programArgument]')).toHaveCount(0);
+});
+
+for (const originalName of ['TOTVS12', 'T'.repeat(120)]) {
+  test(`duplica cadastro completo com ID novo e preserva original (${originalName.length} caracteres)`, async ({ page }) => {
+    const original = { id: '11111111111111111111111111111111', client: 'LOCAL', name: originalName, kind: 'Produção', url: 'http://localhost:4321/?x=valor', agentId: 'agent-test', expectedAgentVersion: '1.1.1', browser: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', maximizeWindow: true, notes: 'Observações originais', favorite: true, webEnvironment: 'teste', initialProgram: 'SIGAMDI', programArguments: ['00123', '', 'ação & teste'] };
+    const snapshot = structuredClone(original);
+    const fixture = { environments: [original], agents: [{ id: 'agent-test', name: 'Agente', version: '1.1.1', architecture: 'x64' }], sessions: [], preparations: [], history: [], settings: {}, browsers: [], diagnostics: {} };
+    const submissions = [];
+    const duplicateId = '22222222222222222222222222222222';
+    let launches = 0;
+    await page.route('**/api/state', route => route.fulfill({ json: fixture }));
+    await page.route('**/api/environments', async route => {
+      const entry = route.request().postDataJSON();
+      submissions.push(entry);
+      expect(entry.id).toBe('');
+      const saved = { ...entry, id: duplicateId };
+      fixture.environments.push(saved);
+      await route.fulfill({ json: saved });
+    });
+    await page.route('**/api/environments/*/launch', route => { launches++; return route.fulfill({ json: {} }); });
+    await page.goto('/');
+    // Duplicar após uma edição também precisa remover a ação de excluir.
+    await page.getByRole('button', { name: 'Editar ' + originalName, exact: true }).click();
+    await expect(page.locator('#delete-environment')).toBeVisible();
+    await page.locator('#environment-dialog [aria-label=Fechar]').click();
+    await page.getByRole('button', { name: 'Duplicar ' + originalName, exact: true }).click();
+    await expect(page.locator('#environment-title')).toHaveText('Duplicar ambiente');
+    await expect(page.locator('#environment-form [name=id]')).toHaveValue('');
+    await expect(page.locator('#delete-environment')).toHaveCount(0);
+    await page.locator('#environment-form [name=notes]').fill('Descartar');
+    await page.locator('#environment-dialog').getByRole('button', { name: 'Cancelar', exact: true }).click();
+    expect(submissions).toHaveLength(0);
+    expect(fixture.environments).toEqual([snapshot]);
+    await page.getByRole('button', { name: 'Duplicar ' + originalName, exact: true }).click();
+    const expectedName = originalName.slice(0, 112) + ' (cópia)';
+    await expect(page.locator('#environment-form [name=name]')).toHaveValue(expectedName);
+    for (const field of ['client', 'kind', 'url', 'agentId', 'expectedAgentVersion', 'browser', 'notes', 'webEnvironment', 'initialProgram']) {
+      await expect(page.locator('#environment-form [name=' + field + ']')).toHaveValue(snapshot[field]);
+    }
+    await expect(page.locator('#environment-form [name=favorite]')).toBeChecked();
+    await expect(page.locator('#environment-form [name=maximizeWindow]')).toBeChecked();
+    await expect(page.locator('[name=programArgument]')).toHaveCount(3);
+    await expect(page.locator('[name=programArgument]').nth(0)).toHaveValue('00123');
+    await expect(page.locator('[name=programArgument]').nth(1)).toHaveValue('');
+    await page.locator('[name=programArgument]').nth(0).fill('00999');
+    await page.getByRole('button', { name: 'Salvar ambiente', exact: true }).click();
+    await expect(page.locator('.environment-row')).toHaveCount(2);
+    expect(submissions).toEqual([{ ...snapshot, id: '', name: expectedName, programArguments: ['00999', '', 'ação & teste'] }]);
+    expect(fixture.environments[0]).toEqual(snapshot);
+    expect(fixture.environments[1].id).toBe(duplicateId);
+    await page.reload();
+    await expect(page.locator('.environment-row')).toHaveCount(2);
+    const copiedRow = page.locator('.environment-row').filter({ has: page.getByRole('heading', { name: expectedName, exact: true }) });
+    await copiedRow.getByRole('button', { name: 'Abrir', exact: true }).click();
+    await expect(page.locator('#confirm-title')).toHaveText('Abrir produção?');
+    expect(launches).toBe(0);
+    await page.locator('#confirm-dialog').getByRole('button', { name: 'Cancelar', exact: true }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    if (originalName.length < 120) await page.screenshot({ path: 'test-results/duplicar-cadastro-mobile.png', fullPage: true });
+  });
+}
+
+ test('encerrar sessão exige confirmação, mantém outras sessões e mostra falha real', async ({ page }) => {
+  const first = { id: 'session-first', environmentId: 'environment-test', name: 'LOCAL / TOTVS12', pid: 123, startedAt: new Date().toISOString(), running: true };
+  const second = { id: 'session-second', environmentId: 'other-environment', name: 'OUTRO / Homologação', pid: 456, startedAt: new Date().toISOString(), running: true };
+  const alreadyClosed = { id: 'session-closed', environmentId: 'old-environment', name: 'LOCAL / Finalizada', pid: 789, startedAt: new Date().toISOString(), running: false };
+  const fixture = { environments: [], agents: [], sessions: [first, second, alreadyClosed], preparations: [], history: [], settings: {}, browsers: [], diagnostics: {} };
+  const requests = [];
+  let failStop = true;
+  await page.route('**/api/state', route => route.fulfill({ json: fixture }));
+  await page.route('**/api/sessions/*/stop', async route => {
+    requests.push({ url: route.request().url(), body: route.request().postDataJSON() });
+    if (failStop) return route.fulfill({ status: 400, json: { error: 'O processo não pôde ser encerrado. Atualize a lista.' } });
+    first.running = false;
+    await route.fulfill({ json: first });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: /Sessões/ }).click();
+  await expect(page.getByRole('heading', { name: 'Sessões dos ambientes', exact: true })).toBeVisible();
+  await expect(page.locator('#session-count')).toHaveText('2');
+  await expect(page.getByRole('button', { name: 'Encerrar sessão LOCAL / Finalizada', exact: true })).toHaveCount(0);
+  const stop = page.getByRole('button', { name: 'Encerrar sessão LOCAL / TOTVS12', exact: true });
+  await stop.click();
+  await expect(page.locator('#confirm-message')).toContainText('PID 123');
+  await expect(page.locator('#confirm-message')).toContainText('Salve seu trabalho');
+  await expect(page.locator('#confirm-message')).toContainText('logout');
+  await page.locator('#confirm-dialog').getByRole('button', { name: 'Cancelar', exact: true }).click();
+  expect(requests).toHaveLength(0);
+  expect(first.running).toBe(true);
+  await stop.click();
+  await page.locator('#confirm-accept').click();
+  await expect(page.locator('#notice')).toContainText('O processo não pôde ser encerrado');
+  await expect(stop).toBeEnabled();
+  expect(first.running).toBe(true);
+  await expect(page.locator('#session-count')).toHaveText('2');
+  failStop = false;
+  await stop.click();
+  await page.locator('#confirm-accept').click();
+  await expect(page.locator('#notice')).toContainText('WebAgent da sessão LOCAL / TOTVS12 encerrado');
+  expect(requests).toHaveLength(2);
+  expect(requests.every(item => item.url.endsWith('/api/sessions/session-first/stop'))).toBe(true);
+  expect(requests.every(item => item.body.consent === true)).toBe(true);
+  await expect(page.locator('#session-count')).toHaveText('1');
+  await expect(stop).toHaveCount(0);
+  expect(second.running).toBe(true);
+  await expect(page.getByRole('button', { name: 'Encerrar sessão OUTRO / Homologação', exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: 'test-results/controle-sessoes-mobile.png', fullPage: true });
 });

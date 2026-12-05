@@ -14,11 +14,16 @@ public sealed class StoreTests : IDisposable
     {
         using var store = NewStore();
         store.AddAgent(new("agente", "Teste", "1.1.1", "x64", "unused", "hash"));
-        var saved = store.SaveEnvironment(Valid("agente"));
+        var saved = store.SaveEnvironment(Valid("agente") with { ExpectedAgentVersion = "1.1.1", MaximizeWindow = true, WebEnvironment = "teste", InitialProgram = "SIGAMDI", ProgramArguments = ["00123", "", "ação & teste"] });
         store.SaveEnvironment(saved with { Name = "Homologação" });
         Assert.Equal("Homologação", Assert.Single(store.Environments()).Name);
         using var reopened = NewStore();
         Assert.Equal(saved.Id, Assert.Single(reopened.Environments()).Id);
+        Assert.Equal("1.1.1", Assert.Single(reopened.Environments()).ExpectedAgentVersion);
+        Assert.True(Assert.Single(reopened.Environments()).MaximizeWindow);
+        Assert.Equal("teste", Assert.Single(reopened.Environments()).WebEnvironment);
+        Assert.Equal("SIGAMDI", Assert.Single(reopened.Environments()).InitialProgram);
+        Assert.Equal(new[] { "00123", "", "ação & teste" }, Assert.Single(reopened.Environments()).ProgramArguments);
     }
 
     [Fact]
@@ -37,7 +42,7 @@ public sealed class StoreTests : IDisposable
         var good = store.SaveEnvironment(Valid("agente"));
         var import = new Catalog(1, [good with { Name = "Alterado" }, good with { Id = Guid.NewGuid().ToString("N"), AgentId = "ausente" }], new());
         Assert.Throws<ArgumentException>(() => store.Import(import));
-        Assert.Equal(good, Assert.Single(store.Environments()));
+        Assert.Equivalent(good, Assert.Single(store.Environments()), strict: true);
     }
 
     [Fact]
@@ -81,11 +86,12 @@ public sealed class StoreTests : IDisposable
     {
         using var store = NewStore();
         store.AddAgent(new("agente", "Teste", "1.1.1", "x64", "unused", "hash"));
-        var saved = store.SaveEnvironment(Valid("agente"));
+        var saved = store.SaveEnvironment(Valid("agente") with { MaximizeWindow = true, WebEnvironment = "teste", InitialProgram = "SIGAMDI", ProgramArguments = ["00123", "", "00123"] });
         var catalog = store.Export();
         store.DeleteEnvironment(saved.Id);
         store.Import(catalog);
-        Assert.Equal(saved, Assert.Single(store.Environments()));
+        Assert.Equivalent(saved, Assert.Single(store.Environments()), strict: true);
+        Assert.Equal(new[] { "00123", "", "00123" }, Assert.Single(store.Environments()).ProgramArguments);
         Assert.Single(store.Agents());
         Assert.NotEmpty(store.History());
     }

@@ -44,9 +44,9 @@
     </section>
 
     <section id="view-sessions" class="view" hidden>
-      <header class="page-heading"><div><h1>Sessões desta execução</h1><p>Processos iniciados pelo gerenciador desde que ele foi aberto.</p></div></header>
+      <header class="page-heading"><div><h1>Sessões dos ambientes</h1><p>WebAgents dos ambientes cadastrados, incluindo processos reconhecidos após reiniciar o gerenciador.</p></div></header>
       <div id="session-list"></div>
-      <div class="footnote"><p>Processo aberto não significa conexão validada no Protheus. Feche o ambiente pelo navegador; segundo a TOTVS, o agente em modo launch pode levar de 2 a 3 minutos para se encerrar. Agentes abertos fora do painel não aparecem nesta lista.</p></div>
+      <div class="footnote"><p>Processo aberto não significa conexão validada no Protheus. Encerrar sessão termina somente o WebAgent selecionado e interrompe os recursos locais. Salve seu trabalho e faça o logout no próprio WebApp; a aba pode permanecer aberta. A instalação padrão e processos fora das pastas dos ambientes cadastrados não são controlados.</p></div>
     </section>
 
     <section id="view-history" class="view" hidden>
@@ -74,9 +74,21 @@
       <input type="hidden" name="id">
       <div class="form-grid"><label>Cliente<input name="client" required maxlength="120" placeholder="Nome do cliente"></label><label>Nome do ambiente<input name="name" required maxlength="120" placeholder="Ex.: Matriz — homologação"></label></div>
       <div class="form-grid"><label>Tipo<select name="kind"><option>Homologação</option><option>Produção</option><option>Desenvolvimento</option><option>Outro</option></select></label><label>WebAgent<select name="agentId" id="environment-agent" required></select></label></div>
+      <label>Versão do WebAgent exigida pelo AppServer (opcional)<input name="expectedAgentVersion" maxlength="32" placeholder="Ex.: 1.1.1" pattern="[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?"></label>
+      <p class="hint">Informe a versão configurada em WEBAGENT / VERSION no AppServer.ini ou na configuração JSON do servidor. Atualize este campo se a exigência do servidor mudar; o gerenciador não a consulta automaticamente.</p>
+      <p id="environment-version-warning" class="version-warning" role="status" hidden></p>
       <label>URL do WebApp (IP/domínio, porta e caminho)<input name="url" type="url" required maxlength="4096" placeholder="https://servidor.cliente:8080/webapp/"></label>
       <p class="hint">Use a URL completa, incluindo parâmetros se necessário, como <code>?E=ambiente&amp;P=SIGAMDI</code>. Não informe usuário ou senha na URL. A porta aqui é a do WebApp, não a do agente local.</p>
+      <fieldset class="launch-parameters"><legend>Parâmetros de abertura (opcionais)</legend>
+        <div class="form-grid"><label>Ambiente Protheus (E)<input name="webEnvironment" maxlength="120" placeholder="Ex.: Protheus"></label><label>Programa inicial (P)<input name="initialProgram" maxlength="120" placeholder="Ex.: SIGAMDI"></label></div>
+        <p class="hint">O ambiente E define as configurações gerais; P define o programa inicial. Campos preenchidos substituem os valores correspondentes da URL. Campos vazios mantêm os parâmetros já presentes na URL.</p>
+        <div id="program-arguments"></div>
+        <button type="button" data-action="add-program-argument">Adicionar argumento (A)</button>
+        <p class="hint">Cada item gera um parâmetro A, na ordem exibida. Todos os valores são texto, inclusive números e zeros à esquerda. Um item vazio envia A vazio. Sem itens, mantém os argumentos da URL. Até 50 itens de 1.024 caracteres cada.</p>
+      </fieldset>
       <label>Navegador deste ambiente<input name="browser" list="browser-paths" placeholder="Usar a preferência geral"></label>
+      <label class="check-label"><input name="maximizeWindow" type="checkbox"> Abrir janela maximizada</label>
+      <p class="hint">Solicita ao WebApp que expanda a janela na abertura. Desmarcada, mantém o tamanho escolhido pelo navegador ou pelos parâmetros da URL. O navegador pode limitar o redimensionamento em abas comuns.</p>
       <label>Observações<textarea name="notes" rows="3" maxlength="4000" placeholder="VPN, integrações ou cuidados deste ambiente"></textarea></label>
       <label class="check-label"><input name="favorite" type="checkbox"> Marcar como favorito</label>
       <p class="form-error" id="environment-error" role="alert"></p>

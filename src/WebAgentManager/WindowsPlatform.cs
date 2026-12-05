@@ -6,11 +6,13 @@ using System.Text.Json;
 namespace WebAgentManager;
 
 public record BrowserEntry(string Name, string Path);
+public record ManagedAgentProcess(string Executable, DateTimeOffset StartedAt, IRunningProcess Process);
 public interface IRunningProcess : IDisposable
 {
     int Id { get; }
     bool HasExited { get; }
     int? ExitCode { get; }
+    void Terminate();
 }
 public interface IPlatform
 {
@@ -19,6 +21,7 @@ public interface IPlatform
     bool HasAnyAgent();
     IRunningProcess Start(ProcessStartInfo info);
     IReadOnlyList<BrowserEntry> Browsers();
+    IReadOnlyList<ManagedAgentProcess> ManagedAgents(string instancesRoot);
 }
 
 public sealed class WindowsPlatform : IPlatform
@@ -55,6 +58,11 @@ public sealed class WindowsPlatform : IPlatform
         var script = $"$ErrorActionPreference='Stop'; $s=Get-AuthenticodeSignature -LiteralPath '{literal}'; @{{status=[string]$s.Status; signer=[string]$s.SignerCertificate.Subject}} | ConvertTo-Json -Compress";
         var info = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"))
         { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+        // O gerenciador pode ter sido iniciado pelo PowerShell 7. Seus caminhos
+        // de módulos são incompatíveis com o Windows PowerShell 5.1 usado aqui
+        // e impedem o carregamento de Microsoft.PowerShell.Security.
+        // Sem a variável herdada, o filho calcula seus próprios caminhos padrão.
+        info.Environment.Remove("PSModulePath");
         foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script)) }) info.ArgumentList.Add(argument);
         using var process = Process.Start(info) ?? throw new ArgumentException("Não foi possível verificar a assinatura digital.");
         var outputTask = process.StandardOutput.ReadToEndAsync();
@@ -90,6 +98,34 @@ public sealed class WindowsPlatform : IPlatform
 
     public IRunningProcess Start(ProcessStartInfo info) => new RunningProcess(Process.Start(info) ?? throw new ArgumentException("O Windows não iniciou o programa."));
 
+    public IReadOnlyList<ManagedAgentProcess> ManagedAgents(string instancesRoot)
+    {
+        var found = new List<ManagedAgentProcess>();
+        var prefix = Path.GetFullPath(instancesRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        using var current = Process.GetCurrentProcess();
+        foreach (var process in Process.GetProcessesByName("web-agent"))
+        {
+            var retained = false;
+            try
+            {
+                if (process.SessionId != current.SessionId) continue;
+                // Mantém o handle da instância original, inclusive se o PID for reutilizado.
+                _ = process.SafeHandle;
+                var executable = process.MainModule?.FileName;
+                if (executable is null || !Path.GetFullPath(executable).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                SafeFiles.NoLinks(executable);
+                var startedAt = new DateTimeOffset(process.StartTime.ToUniversalTime());
+                if (process.HasExited) continue;
+                found.Add(new(executable, startedAt, new RunningProcess(process)));
+                retained = true;
+            }
+            catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or ArgumentException or IOException or UnauthorizedAccessException)
+            { /* Processos inacessíveis ou que já encerraram não são controlados. */ }
+            finally { if (!retained) process.Dispose(); }
+        }
+        return found;
+    }
+
     public IReadOnlyList<BrowserEntry> Browsers()
     {
         var candidates = new[] { ("Microsoft Edge", @"Microsoft\Edge\Application\msedge.exe"), ("Google Chrome", @"Google\Chrome\Application\chrome.exe"), ("Mozilla Firefox", @"Mozilla Firefox\firefox.exe"), ("Brave", @"BraveSoftware\Brave-Browser\Application\brave.exe") };
@@ -117,6 +153,23 @@ public sealed class WindowsPlatform : IPlatform
         }
         public bool HasExited { get { lock (gate) { Refresh(); return exited; } } }
         public int? ExitCode { get { lock (gate) { Refresh(); return exitCode; } } }
+        public void Terminate()
+        {
+            lock (gate)
+            {
+                Refresh();
+                if (process is null) return;
+                try { process.Kill(entireProcessTree: false); }
+                catch (InvalidOperationException)
+                {
+                    Refresh();
+                    if (exited) return;
+                    throw new IOException("O processo não pôde ser encerrado. Atualize a lista de sessões.");
+                }
+                if (!process.WaitForExit(5000)) throw new IOException("O WebAgent ainda não confirmou o encerramento. Atualize a lista antes de tentar novamente.");
+                Refresh();
+            }
+        }
         public void Dispose()
         {
             lock (gate)
